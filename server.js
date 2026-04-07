@@ -1,60 +1,24 @@
-// backend/server.js
-const express = require('express');
-const bodyParser = require('body-parser');
-const fs = require('fs');
-require('dotenv').config();
+const WebSocket = require('ws');
 
-const app = express();
-app.use(bodyParser.json());
+const wss = new WebSocket.Server({ port: process.env.PORT || 8080 });
 
-const USERS_FILE = './users.json';
-let users = fs.existsSync(USERS_FILE) ? JSON.parse(fs.readFileSync(USERS_FILE)) : {};
+console.log('WebSocket server started!');
 
-// --------------------
-// PAYPAL WEBHOOK
-// --------------------
-app.post('/paypal-webhook', (req, res) => {
-    try {
-        const { userId, amount, status } = req.body;
-        if (status !== 'COMPLETED') return res.sendStatus(200);
+wss.on('connection', (ws) => {
+  console.log('New client connected!');
 
-        if (!users[userId]) users[userId] = { credits: 0 };
-        users[userId].credits += amount;
+  ws.on('message', (message) => {
+    console.log('Received:', message.toString());
 
-        fs.writeFileSync(USERS_FILE, JSON.stringify(users, null, 2));
-        console.log(`✅ PayPal: Added ${amount} credits to ${userId}`);
-        res.sendStatus(200);
-    } catch (err) {
-        console.error('PayPal webhook error:', err);
-        res.sendStatus(500);
-    }
+    // Broadcast to all
+    wss.clients.forEach((client) => {
+      if (client.readyState === WebSocket.OPEN) {
+        client.send(message);
+      }
+    });
+  });
+
+  ws.on('close', () => {
+    console.log('Client disconnected');
+  });
 });
-
-// --------------------
-// CRYPTO WEBHOOK (Coinbase Commerce)
-// --------------------
-app.post('/crypto-webhook', (req, res) => {
-    try {
-        const event = req.body.event;
-        if (!event || event.type !== 'charge:confirmed') return res.sendStatus(200);
-
-        const userId = event.data.metadata.userId;
-        const amount = parseInt(event.data.metadata.credits);
-
-        if (!users[userId]) users[userId] = { credits: 0 };
-        users[userId].credits += amount;
-
-        fs.writeFileSync(USERS_FILE, JSON.stringify(users, null, 2));
-        console.log(`✅ Crypto: Added ${amount} credits to ${userId}`);
-        res.sendStatus(200);
-    } catch (err) {
-        console.error('Crypto webhook error:', err);
-        res.sendStatus(500);
-    }
-});
-
-// --------------------
-// START SERVER
-// --------------------
-const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => console.log(`💰 Payment backend running on port ${PORT}`));
